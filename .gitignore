@@ -1,0 +1,19 @@
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# Compiled Java files
+out/
+*.class
+
+# Java Flight Recorder and profiler files
+*.jfr
+*.hprof
+
+# Local environment configuration
+.env
+.env.*
+
+# Operating system files
+.DS_Store
+Thumbs.db

@@ -8,9 +8,9 @@ import java.util.ArrayList;
  * Emulates some read workload on the table.
  * Measures throughput.
  * /**
- * 
+ *
  * @author Martin Schaeler martin.schaeler@kit.edu
- * 
+ *
 # Permission is hereby granted, free of charge, to any person obtaining a copy
 # of this software and associated documentation files (the "Software"), to deal
 # in the Software without restriction, including without limitation the rights
@@ -28,7 +28,7 @@ import java.util.ArrayList;
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
-*
+ *
  *
  */
 public class Reader extends Transaction {
@@ -38,19 +38,23 @@ public class Reader extends Transaction {
 	int numExecutions = 0;
 	ArrayList<UncommittedReads> un_commited = new ArrayList<UncommittedReads>();
 	ArrayList<NonRepeatableReads> non_repeatable = new ArrayList<NonRepeatableReads>();
-	
+
 	final LockingTable table;
-	
+
 	public Reader(LockingTable t){
 		this.table = t;
 		this.repeatbale_read_checking = new double[table.numTuples];
 	}
-	
+
 	@Override
 	public void run() {
 		start = System.currentTimeMillis();
 		last_stop = start;
 		while(table.tasksFinished.get()!=LockingTable.numTasks) {// runs until last Writer task is done. Objective is to execute as many loops as possible.
+
+			// HW4 fix: reset lock bookkeeping before each transaction.
+			begin_of_transaction();
+
 			if(table.isolationLevel == LockingTable.USE_TABLE_LOCKS) {
 				// (1) Exclusively lock the table
 				table.getTableLock();
@@ -68,9 +72,13 @@ public class Reader extends Transaction {
 				return;
 			}
 			stop = System.currentTimeMillis();
-			
+
 			// Print statistics
 			System.out.println("Reader finished query "+(numExecutions++)+" needed "+(stop-last_stop)+ " avg run time is "+(stop-start)/(long)numExecutions);
+
+			// HW4 fix: update the timestamp for individual query timing.
+			last_stop = stop;
+
 			if(!un_commited.isEmpty()) {
 				if(table.isolationLevel <= LockingTable.READ_UN_COMMITED)
 					System.out.println("Found un_commited data "+this.un_commited.size()+ " [OK for this level]");
@@ -92,13 +100,19 @@ public class Reader extends Transaction {
 			table.getReadLock(tid, this);
 			check_query_1(tid);
 			table.releaseReadLock(tid);
+
+			// READ COMMITTED holds only one read lock at a time.
+			myReadLocks.clear();
 		}
-		
+
 		//second full-table scan
 		for(int tid=0;tid<table.numTuples;tid++) {
 			table.getReadLock(tid, this);
 			check_query_2(tid);
 			table.releaseReadLock(tid);
+
+			// Remove released locks from transaction bookkeeping.
+			myReadLocks.clear();
 		}
 	}
 
@@ -108,12 +122,16 @@ public class Reader extends Transaction {
 			table.getReadLock(tid, this);
 			check_query_1(tid);
 		}
-		
+
 		//second full-table scan
 		for(int tid=0;tid<table.numTuples;tid++) {
 			check_query_2(tid);
 			table.releaseReadLock(tid);
 		}
+
+		// HW4 fix: all REPEATABLE READ locks have now been released.
+		// Prevent accumulation of obsolete lock IDs across transactions.
+		myReadLocks.clear();
 	}
 
 	/**
@@ -122,7 +140,7 @@ public class Reader extends Transaction {
 	 */
 	void check_query_1(final int tid) {
 		double[] tuple = table.getTuple(tid);
-		
+
 		double check = tuple[LockingTable.DATA_VALUE];
 		repeatbale_read_checking[tid] = check;
 		int modified_by = (int) tuple[LockingTable.MODIFIED_BY];
@@ -133,13 +151,13 @@ public class Reader extends Transaction {
 			}
 		}
 	}
-	
+
 	/**
 	 * Checks for uncommitted data and non-repeatable reads
 	 */
 	private void check_query_2(final int tid) {
 		double[] tuple = table.getTuple(tid);
-		
+
 		double check = tuple[LockingTable.DATA_VALUE];
 		if(check != repeatbale_read_checking[tid]){
 			if(displayErrors) System.err.println("Found non-repeatable read at "+tid+ " issued by "+ tuple[LockingTable.MODIFIED_BY]);
@@ -153,13 +171,13 @@ public class Reader extends Transaction {
 			}
 		}
 	}
-	
+
 	private void read() {
 		//first full-table scan
 		for(int tid=0;tid<table.numTuples;tid++) {
 			check_query_1(tid);
 		}
-		
+
 		//second full-table scan
 		for(int tid=0;tid<table.numTuples;tid++) {
 			check_query_2(tid);
@@ -168,7 +186,7 @@ public class Reader extends Transaction {
 
 	class UncommittedReads{
 		final int num_executions, tid, modified_by;
-		
+
 		public UncommittedReads(int num_executions, int tid, int modified_by) {
 			this.tid = tid;
 			this.num_executions = num_executions;
@@ -178,10 +196,10 @@ public class Reader extends Transaction {
 			return "Seeing non comitted values of task \"+modified_by +\" at \"+tid";
 		}
 	}
-	
+
 	class NonRepeatableReads{
 		final int num_executions, tid;
-		
+
 		public NonRepeatableReads(int num_executions, int tid) {
 			this.tid = tid;
 			this.num_executions = num_executions;
